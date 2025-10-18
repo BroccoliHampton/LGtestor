@@ -152,11 +152,40 @@
         .game-container.state-select #muteBtn {
             display: none;
         }
+        
+        /* Added leaderboard button styles */
+        .leaderboard-btn {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            padding: 10px 20px;
+            background-color: rgba(255, 102, 170, 0.3);
+            border: 2px solid #FF66AA;
+            border-radius: 8px;
+            color: #FF66AA;
+            font-family: 'VT323', monospace;
+            font-size: 20px;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-block;
+            box-shadow: 0 0 10px rgba(255, 102, 170, 0.5);
+            transition: all 0.3s ease;
+            z-index: 100;
+        }
+        .leaderboard-btn:hover {
+            background-color: rgba(255, 102, 170, 0.5);
+            box-shadow: 0 0 20px rgba(255, 102, 170, 0.8);
+        }
     </style>
 </head>
 <body>
 
     <div class="game-container">
+        
+        <!-- Added leaderboard button -->
+        <a href="https://last-game-kappa.vercel.app/leaderboard" target="_blank" class="leaderboard-btn" id="leaderboardBtn">
+            LEADERBOARD
+        </a>
         
         <div class="flex justify-between items-center p-3 bg-[#110515] text-[#FFFFFF] border-b-2 border-[#FFFFFF]">
             <button id="muteBtn" class="p-2 bg-black/30 rounded-full text-white backdrop-blur-sm border-2 border-white/50 z-20"></button>
@@ -192,6 +221,60 @@
     </div>
 
     <script>
+        let farcasterSDK = null;
+        let userFid = null;
+        let userUsername = null;
+        
+        async function initFarcasterSDK() {
+            try {
+                const { default: sdk } = await import('https://esm.sh/@farcaster/miniapp-sdk');
+                farcasterSDK = sdk;
+                await sdk.actions.ready();
+                
+                // Get user context
+                const context = await sdk.context;
+                if (context && context.user) {
+                    userFid = context.user.fid;
+                    userUsername = context.user.username || context.user.displayName || `User${userFid}`;
+                    console.log('[v0] Farcaster user loaded:', userUsername, userFid);
+                }
+            } catch (error) {
+                console.error('[v0] Failed to load Farcaster SDK:', error);
+                // Fallback for testing outside Farcaster
+                userFid = Math.floor(Math.random() * 100000);
+                userUsername = `Guest${userFid}`;
+            }
+        }
+        
+        async function submitScore(score) {
+            if (!userFid || !userUsername) {
+                console.error('[v0] Cannot submit score: user info not available');
+                return;
+            }
+            
+            try {
+                const response = await fetch('https://last-game-kappa.vercel.app/api/leaderboard/submit', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        fid: userFid,
+                        username: userUsername,
+                        score: score
+                    })
+                });
+                
+                if (response.ok) {
+                    console.log('[v0] Score submitted successfully:', score);
+                } else {
+                    console.error('[v0] Failed to submit score:', await response.text());
+                }
+            } catch (error) {
+                console.error('[v0] Error submitting score:', error);
+            }
+        }
+
         // Game Constants and Initialization
         const canvas = document.getElementById('gameCanvas');
         const ctx = canvas.getContext('2d');
@@ -251,6 +334,8 @@
         let playerTrail = [], mistParticles = [], groundTexture = [], mapObjects = [], characterOptions = [];
         let selectedCharacterIndex = -1, beginButtonRect = {}, isMuted = false;
         let worldX = 0, worldY = 0; 
+        
+        let scoreSubmitted = false;
         
         const playerWidth = 20, playerSpeed = 3, playerHeight = playerWidth*1.5, playerCollisionScale=0.8, PLAYER_Y_OFFSET_RATIO = 0.1;
         let isMovingForward = false, isMovingBackward = false, isMovingLeft = false, isMovingRight = false, playerDirection = 'forward';
@@ -387,9 +472,27 @@
             if (!shieldStart) {
                 for (const e of mapObjects) {
                     if (e.collected || e.type !== 'ENEMY') continue;
-                    if (checkAABB(bL, bT, bW, bH, e.x, e.y, e.w, e.h)) { gameState = 'gameOver'; if (typeof Tone !== 'undefined' && Tone.Transport.state === 'started') Tone.Transport.stop(); return; }
+                    if (checkAABB(bL, bT, bW, bH, e.x, e.y, e.w, e.h)) { 
+                        gameState = 'gameOver'; 
+                        if (!scoreSubmitted && savedSouls > 0) {
+                            submitScore(savedSouls);
+                            scoreSubmitted = true;
+                        }
+                        if (typeof Tone !== 'undefined' && Tone.Transport.state === 'started') Tone.Transport.stop(); 
+                        return; 
+                    }
                     const sS = playerWidth * 0.7;
-                    for (const seg of playerTrail) { if (checkAABB(e.x, e.y, e.w, e.h, seg.x - sS / 2, seg.y - sS / 2, sS, sS)) { gameState = 'gameOver'; if (typeof Tone !== 'undefined' && Tone.Transport.state === 'started') Tone.Transport.stop(); return; } }
+                    for (const seg of playerTrail) { 
+                        if (checkAABB(e.x, e.y, e.w, e.h, seg.x - sS / 2, seg.y - sS / 2, sS, sS)) { 
+                            gameState = 'gameOver'; 
+                            if (!scoreSubmitted && savedSouls > 0) {
+                                submitScore(savedSouls);
+                                scoreSubmitted = true;
+                            }
+                            if (typeof Tone !== 'undefined' && Tone.Transport.state === 'started') Tone.Transport.stop(); 
+                            return; 
+                        } 
+                    }
                 }
             }
         }
@@ -581,6 +684,7 @@
             gameTime = 0;
             playerTrail = [];
             shieldLevel = 0;
+            scoreSubmitted = false;
             initCityMap();
             initMistParticles();
             if (typeof Tone !== 'undefined') {
@@ -618,6 +722,7 @@
                     gameMode = 'graveyard';
                     savedSouls = 0;
                     selectedCharacterIndex = -1;
+                    scoreSubmitted = false;
                     return;
                 }
                 if (gameState === 'characterSelect') {
@@ -637,8 +742,11 @@
             updateMuteButtonIcon();
             gameLoop();
         }
-        window.onload = setup;
+        
+        window.onload = async () => {
+            await initFarcasterSDK();
+            setup();
+        };
     </script>
 </body>
 </html>
-
